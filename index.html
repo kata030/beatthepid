@@ -1,0 +1,2339 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Beat the PID Controller</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+/* ============================================================
+   BASE & TOKENS — Industrial SCADA / Control Room aesthetic
+   ============================================================ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+
+:root {
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-body: 'Inter', system-ui, sans-serif;
+
+  /* Industrial dark palette */
+  --bg:           #0d1117;
+  --surface:      #161b22;
+  --surface-2:    #21262d;
+  --surface-3:    #2d333b;
+  --border:       #30363d;
+  --border-bright:#484f58;
+  --text:         #e6edf3;
+  --text-muted:   #8b949e;
+  --text-faint:   #484f58;
+
+  /* Accent colors */
+  --primary:      #58a6ff;      /* blue — player */
+  --primary-dim:  #1f4070;
+  --orange:       #f0883e;      /* orange — PID */
+  --orange-dim:   #5a2f0a;
+  --green:        #3fb950;      /* win */
+  --red:          #f85149;      /* lose */
+  --yellow:       #e3b341;      /* setpoint dashes */
+  --teal:         #39d353;
+
+  /* Spacing */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+
+  /* Radii */
+  --r-sm: 4px; --r-md: 6px; --r-lg: 10px;
+
+  /* Transitions */
+  --tr: 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 14px;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+button { cursor: pointer; font: inherit; border: none; }
+input  { font: inherit; }
+
+/* ============================================================
+   LAYOUT
+   ============================================================ */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Header */
+#header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-6);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+#logo {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+#logo svg { flex-shrink: 0; }
+#logo-text {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+#logo-text span { color: var(--primary); }
+#header-spacer { flex: 1; }
+#theme-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-muted);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: 13px;
+  transition: all var(--tr);
+}
+#theme-toggle:hover { color: var(--text); border-color: var(--border-bright); }
+
+#help-btn {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--tr);
+  flex-shrink: 0;
+}
+#help-btn:hover { color: var(--text); border-color: var(--border-bright); }
+
+
+#fullscreen-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-muted);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--tr);
+}
+#fullscreen-btn:hover { color: var(--text); border-color: var(--border-bright); }
+
+
+/* Main content */
+#main {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  gap: 0;
+}
+
+/* Left panel — chart */
+#chart-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-5);
+  min-width: 0;
+  gap: var(--sp-3);
+}
+
+/* Chart wrapper */
+#chart-wrap {
+  flex: 1;
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  min-height: 0;
+}
+#myChart {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Score bar */
+#scorebar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  flex-shrink: 0;
+}
+.score-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.score-dot {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.score-dot.player { background: var(--primary); }
+.score-dot.pid    { background: var(--orange); }
+.score-dot.sp     { background: var(--yellow); }
+.score-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.score-value {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--text);
+}
+#scorebar-spacer { flex: 1; }
+#time-display {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--yellow);
+  letter-spacing: -0.02em;
+}
+#time-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Right panel — controls */
+#ctrl-panel {
+  width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-4) var(--sp-5) var(--sp-4) 0;
+  gap: var(--sp-4);
+  overflow-y: auto;
+}
+
+/* Valve section */
+.ctrl-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.ctrl-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+/* Valve slider container */
+#valve-container {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-4);
+  height: 220px;
+}
+
+/* Vertical slider */
+#valve-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+.slider-tick-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  text-align: right;
+  width: 28px;
+  line-height: 1;
+}
+
+/* Slider wrapper for vertical */
+#slider-wrapper {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Vertical range slider via CSS transform */
+input[type="range"]#valve-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 36px;
+  height: 100%;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+input[type="range"]#valve-slider::-webkit-slider-runnable-track {
+  width: 6px;
+  background: var(--surface-3);
+  border-radius: 3px;
+}
+input[type="range"]#valve-slider::-moz-range-track {
+  width: 6px;
+  background: var(--surface-3);
+  border-radius: 3px;
+}
+input[type="range"]#valve-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 3px solid var(--bg);
+  box-shadow: 0 0 0 1px var(--primary);
+  margin-left: -8px;
+}
+input[type="range"]#valve-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 3px solid var(--bg);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+input[type="range"]#valve-slider:focus::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--primary-dim);
+}
+
+
+/* Temperature readout */
+#temp-readout {
+  display: flex;
+  gap: var(--sp-3);
+}
+.temp-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+  padding: var(--sp-3) var(--sp-2);
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+}
+.temp-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+.temp-val {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
+}
+.temp-val.player-t { color: var(--primary); }
+.temp-val.pid-t    { color: var(--orange); }
+.temp-val.sp-t     { color: var(--yellow); }
+.temp-val.danger-flash {
+  color: var(--red) !important;
+  animation: dangerFlash 0.7s steps(2, start) infinite;
+  text-shadow: 0 0 8px rgba(255, 74, 74, 0.45);
+}
+@keyframes dangerFlash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.22; }
+}
+
+/* Setpoint preview */
+#preview-control { display: flex; flex-direction: column; gap: 6px; }
+.preview-heading { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+#setpoint-preview-value { color: var(--yellow); font-family: var(--font-mono); white-space: nowrap; }
+#setpoint-preview { width: 100%; margin: 4px 0; accent-color: var(--yellow); cursor: pointer; }
+.preview-limits { display: flex; justify-content: space-between; }
+.preview-limits, #preview-help { font-size: 10px; color: var(--text-muted); }
+
+/* Buttons */
+#btn-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.btn {
+  border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  transition: all var(--tr);
+  border: 1px solid transparent;
+}
+.btn-primary {
+  background: var(--primary);
+  color: #000;
+  border-color: var(--primary);
+}
+.btn-primary:hover { filter: brightness(1.12); }
+.btn-secondary {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--border);
+}
+.btn-secondary:hover { background: var(--surface-3); border-color: var(--border-bright); }
+.btn-danger {
+  background: transparent;
+  color: var(--red);
+  border-color: var(--red);
+}
+.btn-danger:hover { background: #3b1010; }
+.btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+.btn-ghost:hover { color: var(--text); border-color: var(--border-bright); }
+
+/* ============================================================
+   MODAL — Settings
+   ============================================================ */
+#modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.7);
+  backdrop-filter: blur(4px);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tr);
+}
+#modal-overlay.open {
+  opacity: 1;
+  pointer-events: all;
+}
+#modal {
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-lg);
+  padding: var(--sp-6);
+  width: min(520px, 92vw);
+  max-height: 85vh;
+  overflow-y: auto;
+  transform: translateY(8px);
+  transition: transform var(--tr);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+#modal-overlay.open #modal { transform: translateY(0); }
+#modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#modal-title {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--primary);
+}
+#modal-close {
+  background: none;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  transition: all var(--tr);
+}
+#modal-close:hover { color: var(--text); background: var(--surface-3); }
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.settings-group-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--sp-2);
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.settings-row label {
+  font-size: 13px;
+  color: var(--text);
+}
+.settings-row label span {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.settings-input {
+  width: 80px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right;
+  transition: border-color var(--tr);
+}
+.settings-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+/* Valve table */
+#valve-table {
+  display: grid;
+  grid-template-columns: repeat(11, 1fr);
+  gap: var(--sp-1);
+}
+.valve-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.valve-cell-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-faint);
+}
+.valve-cell input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: 4px 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: center;
+  transition: border-color var(--tr);
+}
+.valve-cell input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+/* ============================================================
+   RESULT OVERLAY
+   ============================================================ */
+#result-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.8);
+  backdrop-filter: blur(6px);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+#result-overlay.open {
+  opacity: 1;
+  pointer-events: all;
+}
+#result-card {
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-lg);
+  padding: var(--sp-8) var(--sp-10);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 340px;
+  transform: scale(0.92);
+  transition: transform 0.3s cubic-bezier(0.16,1,0.3,1);
+}
+#result-overlay.open #result-card { transform: scale(1); }
+
+#result-emoji {
+  font-size: 48px;
+  line-height: 1;
+}
+#result-title {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+#result-title.win  { color: var(--green); }
+#result-title.lose { color: var(--red); }
+#result-scores {
+  display: flex;
+  gap: var(--sp-6);
+  justify-content: center;
+}
+.result-score {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.result-score-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+.result-score-val {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.result-score-val.player { color: var(--primary); }
+.result-score-val.pid    { color: var(--orange); }
+#result-margin {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+#btn-play-again {
+  margin: 0 auto;
+  width: 180px;
+}
+
+/* ============================================================
+   LIGHT MODE
+   ============================================================ */
+[data-theme="light"] {
+  --bg:           #f0f4f8;
+  --surface:      #ffffff;
+  --surface-2:    #f0f4f8;
+  --surface-3:    #e2e8f0;
+  --border:       #cbd5e1;
+  --border-bright:#94a3b8;
+  --text:         #1e293b;
+  --text-muted:   #64748b;
+  --text-faint:   #94a3b8;
+  --primary:      #2563eb;
+  --primary-dim:  #dbeafe;
+  --orange:       #ea580c;
+  --orange-dim:   #ffedd5;
+  --green:        #16a34a;
+  --red:          #dc2626;
+  --yellow:       #b45309;
+  --teal:         #059669;
+}
+[data-theme="light"] .btn-primary { color: #fff; }
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width: 640px) {
+  #ctrl-panel { width: 100%; max-height: 300px; }
+  #main { flex-direction: column; }
+  #chart-panel { flex: none; height: 55vh; }
+  #valve-container { height: 150px; }
+  #modal { padding: var(--sp-4); }
+}
+
+/* ── HORIZONTAL VALVE SLIDER (narrow screens) ── */
+#valve-container.horizontal {
+  flex-direction: column;
+  height: auto;
+  gap: var(--sp-2);
+}
+#valve-container.horizontal #valve-track {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 0;
+}
+#valve-container.horizontal #valve-track .slider-tick-label {
+  width: auto;
+  text-align: center;
+}
+#valve-container.horizontal #slider-wrapper {
+  width: 100%;
+  height: auto;
+}
+#valve-container.horizontal input[type="range"]#valve-slider {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  width: 100%;
+  height: 36px;
+  touch-action: pan-x;
+}
+#valve-container.horizontal input[type="range"]#valve-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 6px;
+}
+#valve-container.horizontal input[type="range"]#valve-slider::-moz-range-track {
+  width: 100%;
+  height: 6px;
+}
+#valve-container.horizontal input[type="range"]#valve-slider::-webkit-slider-thumb {
+  margin-left: 0;
+  margin-top: -8px;
+}
+
+/* Scanline overlay for extra SCADA flavour */
+#chart-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0,
+    transparent 3px,
+    rgba(0,0,0,0.03) 3px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  border-radius: var(--r-lg);
+}
+[data-theme="light"] #chart-wrap::after {
+  background: none;
+}
+
+/* ── HELP MODAL ─────────────────────────────────────────────
+   ============================================================ */
+#help-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.7);
+  backdrop-filter: blur(4px);
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tr);
+}
+#help-overlay.open {
+  opacity: 1;
+  pointer-events: all;
+}
+#help-modal {
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-lg);
+  padding: var(--sp-6);
+  width: min(560px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  transform: translateY(8px);
+  transition: transform var(--tr);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+#help-overlay.open #help-modal { transform: translateY(0); }
+#help-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#help-modal-title {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--primary);
+}
+#help-modal-close {
+  background: none;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  transition: all var(--tr);
+}
+#help-modal-close:hover { color: var(--text); background: var(--surface-3); }
+.help-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.help-section-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--primary);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--sp-2);
+}
+.help-section p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+.help-section p strong {
+  color: var(--text);
+}
+.help-tips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.help-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+.help-tip::before {
+  content: "▸";
+  color: var(--primary);
+  font-size: 11px;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.help-footer {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  text-align: center;
+  opacity: 0.6;
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-3);
+}
+
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── HEADER ─────────────────────────────────────────── -->
+  <header id="header">
+    <div id="logo">
+      <!-- SVG logo: stylized PID loop / control diagram -->
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-label="Beat the PID logo">
+        <rect width="32" height="32" rx="6" fill="#58a6ff" fill-opacity="0.12"/>
+        <circle cx="16" cy="16" r="9" stroke="#58a6ff" stroke-width="1.5" fill="none"/>
+        <path d="M10 16h3l2-5 3 10 2-5 1 0" stroke="#58a6ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="26" cy="16" r="2" fill="#f0883e"/>
+        <circle cx="6"  cy="16" r="2" fill="#58a6ff"/>
+      </svg>
+      <span id="logo-text"><span>BEAT</span> THE PID</span>
+    </div>
+    <div id="header-spacer"></div>
+    <button id="fullscreen-btn" aria-label="Enter fullscreen" title="Toggle fullscreen"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
+    <button id="theme-toggle" data-theme-toggle aria-label="Toggle theme">☀ Light</button>
+    <button id="help-btn" aria-label="Help" title="How to play">?</button>
+  </header>
+
+  <!-- ── MAIN ───────────────────────────────────────────── -->
+  <div id="main">
+
+    <!-- Chart panel -->
+    <section id="chart-panel">
+      <div id="chart-wrap">
+        <canvas id="myChart"></canvas>
+      </div>
+
+      <!-- Score bar -->
+      <div id="scorebar">
+        <div class="score-item">
+          <div class="score-dot player"></div>
+          <span class="score-label">You (MAE)</span>
+          <span class="score-value" id="mae-player">—</span>
+        </div>
+        <div class="score-item">
+          <div class="score-dot pid"></div>
+          <span class="score-label">PID (MAE)</span>
+          <span class="score-value" id="mae-pid">—</span>
+        </div>
+        <div class="score-item">
+          <div class="score-dot sp"></div>
+          <span class="score-label">Setpoint</span>
+        </div>
+        <div id="scorebar-spacer"></div>
+        <div style="text-align:center">
+          <div id="time-display">0.0 s</div>
+          <div id="time-label">Elapsed</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Controls panel -->
+    <aside id="ctrl-panel">
+
+      <!-- Valve -->
+      <div class="ctrl-section">
+        <div class="ctrl-label">Valve Position</div>
+        <div id="valve-container">
+          <!-- Tick labels -->
+          <div id="valve-track">
+            <span class="slider-tick-label">100</span>
+            <span class="slider-tick-label">75</span>
+            <span class="slider-tick-label">50</span>
+            <span class="slider-tick-label">25</span>
+            <span class="slider-tick-label">0</span>
+          </div>
+          <!-- Slider -->
+          <div id="slider-wrapper">
+            <input type="range" id="valve-slider"
+              min="0" max="100" step="1" value="0"
+              aria-label="Valve position" />
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Temperature readout -->
+      <div class="ctrl-section">
+        <div class="ctrl-label">Live Temperatures</div>
+        <div id="temp-readout">
+          <div class="temp-item">
+            <span class="temp-label">You</span>
+            <span class="temp-val player-t" id="t-player">—</span>
+          </div>
+          <div class="temp-item">
+            <span class="temp-label">PID</span>
+            <span class="temp-val pid-t" id="t-pid">—</span>
+          </div>
+          <div class="temp-item">
+            <span class="temp-label">SP</span>
+            <span class="temp-val sp-t" id="t-sp">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Buttons -->
+      <div class="ctrl-section">
+        <div class="ctrl-label">Controls</div>
+        <div id="preview-control">
+          <div class="preview-heading">
+            <label for="setpoint-preview">Setpoint preview</label>
+            <output id="setpoint-preview-value" for="setpoint-preview">60 s</output>
+          </div>
+          <input type="range" id="setpoint-preview" min="0" max="60" step="1" value="60"
+                 aria-valuetext="60 seconds" aria-describedby="preview-help" />
+          <div class="preview-limits"><span>0 s</span><span>60 s</span></div>
+          <div id="preview-help">How far ahead future setpoints are shown.</div>
+        </div>
+        <div id="btn-row">
+          <button class="btn btn-primary" id="btn-start">▶ Start</button>
+          <button class="btn btn-danger"  id="btn-stop">■ Stop</button>
+          <button class="btn btn-secondary" id="btn-reset">↺ Reset</button>
+          <button class="btn btn-ghost"   id="btn-settings">⚙ Settings</button>
+        </div>
+      </div>
+
+    </aside>
+  </div><!-- /#main -->
+</div><!-- /#app -->
+
+<!-- ── SETTINGS MODAL ──────────────────────────────────── -->
+<div id="modal-overlay" role="dialog" aria-modal="true" aria-label="Settings">
+  <div id="modal">
+    <div id="modal-header">
+      <span id="modal-title">⚙ Settings</span>
+      <button id="modal-close" aria-label="Close">✕</button>
+    </div>
+
+    <!-- PT2 Plant -->
+    <div class="settings-group">
+      <div class="settings-group-title">PT2 Plant Parameters</div>
+      <div class="settings-row">
+        <label>T₁ <span>(time constant, s)</span></label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-T1" value="10" min="1" max="100" step="0.5" />
+      </div>
+      <div class="settings-row">
+        <label>T₂ <span>(time constant, s)</span></label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-T2" value="10" min="1" max="100" step="0.5" />
+      </div>
+      <div class="settings-row">
+        <label>T_d <span>(dead time, s)</span></label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-Td" value="2" min="0" max="20" step="0.5" />
+      </div>
+    </div>
+    <!-- Valve table -->
+    <div class="settings-group">
+      <div class="settings-group-title">Static System Characteristic (normalized output)</div>
+      <div id="valve-table"></div>
+    </div>
+	
+    <!-- PID gains -->
+    <div class="settings-group">
+      <div class="settings-group-title">PID Controller Gains</div>
+      <div class="settings-row">
+        <label>K_p</label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-Kp" value="0.7" min="0" step="0.05" />
+      </div>
+      <div class="settings-row">
+        <label>T_i <span>(integral time, s)</span></label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-Ti" value="20" min="0.1" step="0.5" />
+      </div>
+      <div class="settings-row">
+        <label>T_d_pid <span>(derivative time, s)</span></label>
+        <input autocomplete="off" class="settings-input" type="number" id="s-TdPID" value="5" min="0" step="0.5" />
+      </div>
+    </div>
+
+
+    <button class="btn btn-primary" id="btn-apply" style="align-self:flex-end; width:160px;">
+      ✓ Apply &amp; Reset
+    </button>
+  </div>
+</div>
+
+<!-- ── RESULT OVERLAY ──────────────────────────────────── -->
+<div id="result-overlay">
+  <div id="result-card">
+    <div id="result-emoji">🏆</div>
+    <div id="result-title" class="win">You beat the PID!</div>
+    <div id="result-scores">
+      <div class="result-score">
+        <span class="result-score-label">You</span>
+        <span class="result-score-val player" id="r-player">—</span>
+        <span style="font-size:10px;color:var(--text-faint);font-family:var(--font-mono)">MAE (K)</span>
+      </div>
+      <div class="result-score">
+        <span class="result-score-label">PID</span>
+        <span class="result-score-val pid" id="r-pid">—</span>
+        <span style="font-size:10px;color:var(--text-faint);font-family:var(--font-mono)">MAE (K)</span>
+      </div>
+    </div>
+    <div id="result-margin"></div>
+    <button class="btn btn-primary btn-play-again" id="btn-play-again">↺ Play Again</button>
+  </div>
+</div>
+
+<!-- ============================================================
+     GAME LOGIC
+     ============================================================ -->
+<script>
+/* ── CONFIG (default, overridable via Settings) ── */
+let CFG = {
+  T1: 5, T2: 5, Td: 2,
+  Kp: 2, Ti: 7, TdPID: 2,
+  valveCurve: [0,0.3,0.52,0.684,0.784,0.844,0.888,0.924,0.952,0.976,1]
+
+};
+
+const DT        = 0.05;   // integration step (s) — 50 ms → 20 Hz sim
+const GAME_DUR  = 60;     // seconds
+const CHART_HZ  = 20;     // target chart refresh rate (fps equiv)
+const T_MIN     = 0;
+const T_MAX     = 50;
+const SP_MIN    = 5;
+const SP_MAX    = 45;
+const CHART_PTS = 600;    // pre-allocated data points for 60 s @ 10 Hz
+
+/* ── STATE ── */
+let gamePhase = 'idle';   // idle | running | paused | ended
+let elapsedTime = 0;
+let setpointPreview = 60;
+
+// Setpoint profile: exactly one randomly selected 20 s interval is a ramp.
+const SP_INTERVAL = GAME_DUR / 3;
+let spValues = [];  // starting setpoint of each interval
+let spRampIndex = 0;
+let spRampEnd = 20;
+let startTemp = 20; // random initial temperature
+
+// Player simulation state (PT2 with dead time)
+let playerState = null;
+let playerValve = 0;
+let playerMAE   = 0;
+let playerMAEn  = 0;
+
+// PID simulation state
+let pidState   = null;
+let pidMAE     = 0;
+let pidMAEn    = 0;
+
+// Dead-time buffer
+function makePlantState(T1, T2, Td) {
+  const bufLen = Math.ceil(Td / DT) + 1;
+  return {
+    x1: 0, x2: 0,           // PT1 states (normalized)
+    deadBuf: new Float64Array(bufLen).fill(0),
+    deadIdx: 0,
+    bufLen
+  };
+}
+
+// PID controller state
+let pidCtrl = null;
+function makePIDState() {
+  return { integral: 0, prevMeas: 0 };
+}
+
+// Chart data arrays
+let chartTime       = [];
+let chartSetpoint   = [];
+let chartPlayer     = [];
+let chartPID        = [];
+
+// One random disturbance per round
+let disturbance = null;
+
+function generateDisturbance() {
+  const start = 5 + Math.random() * (GAME_DUR - 10);
+  const sign = Math.random() < 0.5 ? -1 : 1;
+  return {
+    start,
+    end: start + 5,
+    sign,
+    gain: sign * 0.25,
+    seen: false
+  };
+}
+
+function disturbanceInput(t) {
+  if (!disturbance) return 0;
+  return (t >= disturbance.start && t < disturbance.end) ? disturbance.gain : 0;
+}
+
+// RAF handle
+let rafId = null;
+let lastRealTime = null;
+
+/* ── SETPOINT LOOKUP ── */
+function getSP(t) {
+  const time = Math.max(0, Math.min(GAME_DUR, t));
+  const index = Math.min(2, Math.floor(time / SP_INTERVAL));
+  if (index !== spRampIndex) return spValues[index];
+  const progress = (time - index * SP_INTERVAL) / SP_INTERVAL;
+  return spValues[index] + progress * (spRampEnd - spValues[index]);
+}
+
+/* ── VALVE CHARACTERISTIC (linear interp on 11-point lookup) ── */
+function valveOutput(pos) {
+  // pos in [0, 100]
+  const curve = CFG.valveCurve;
+  const idx = pos / 10;
+  const i0  = Math.floor(idx);
+  const i1  = Math.min(i0 + 1, 10);
+  const f   = idx - i0;
+  return curve[i0] + f * (curve[i1] - curve[i0]);
+}
+
+/* ── PT2 PLANT STEP (Euler integration, dead time via ring buffer) ──
+   Input: u ∈ [0,1] (normalized valve output)
+   State: two cascaded PT1 filters x1, x2
+   Output: temperature in °C (scaled so u=1 → T_MAX, u=0 → T_MIN linearly, using T_MIN as base) */
+function plantStep(state, u, disturbanceTerm = 0) {
+  // Dead-time: push current u into ring buffer, read delayed value
+  state.deadBuf[state.deadIdx] = u;
+  const delayedIdx = (state.deadIdx - state.bufLen + 1 + state.bufLen * 2) % state.bufLen;
+  const u_delayed  = state.bufLen <= 1 ? u : state.deadBuf[delayedIdx];
+  state.deadIdx    = (state.deadIdx + 1) % state.bufLen;
+
+  // PT1 cascade: dx1/dt = (u_delayed - x1) / T1
+  state.x1 += (DT / CFG.T1) * ((u_delayed + disturbanceTerm) - state.x1);
+  state.x2 += (DT / CFG.T2) * (state.x1   - state.x2);
+
+  // Map normalized [0,1] to °C [T_MIN, T_MAX]
+  return T_MIN + state.x2 * (T_MAX - T_MIN);
+}
+
+/* ── PID CONTROLLER STEP (discrete, derivative on measurement, anti-windup) ── */
+function pidStep(ctrl, measurement, setpoint) {
+  const e = setpoint - measurement;
+
+  // Proportional
+  const P = CFG.Kp * e;
+
+  // Integral (pre-clamp accumulation — corrected below)
+  const Ki = CFG.Kp / CFG.Ti;
+  ctrl.integral += Ki * e * DT;
+
+  // Derivative on measurement (avoids kick on setpoint change)
+  const Kd = CFG.Kp * CFG.TdPID;
+  const D  = -Kd * (measurement - ctrl.prevMeas) / DT;
+  ctrl.prevMeas = measurement;
+
+  let output = P + ctrl.integral + D;
+
+  // Clamp output [0, 100]
+  const outputClamped = Math.max(0, Math.min(100, output));
+
+  // Anti-windup: if saturated, clamp integrator so next output sits at the limit
+  if (outputClamped !== output) {
+    ctrl.integral = outputClamped - P - D;
+  }
+
+  return outputClamped;
+}
+
+/* ── RANDOM SETPOINT GENERATOR ── */
+function randomSetpointAwayFrom(exclusions) {
+  // Sample uniformly from the allowed portions of the temperature range.
+  let ranges = [[SP_MIN, SP_MAX]];
+  for (const { value, gap } of exclusions) {
+    const next = [];
+    for (const [lo, hi] of ranges) {
+      if (value - gap > lo) next.push([lo, Math.min(hi, value - gap)]);
+      if (value + gap < hi) next.push([Math.max(lo, value + gap), hi]);
+    }
+    ranges = next.filter(([lo, hi]) => hi > lo);
+  }
+  const total = ranges.reduce((sum, [lo, hi]) => sum + hi - lo, 0);
+  let offset = Math.random() * total;
+  for (const [lo, hi] of ranges) {
+    if (offset < hi - lo) return lo + offset;
+    offset -= hi - lo;
+  }
+  return ranges[ranges.length - 1][1];
+}
+
+function generateSetpoints() {
+  const vals = [SP_MIN + Math.random() * (SP_MAX - SP_MIN)];
+  vals.push(randomSetpointAwayFrom([{ value: vals[0], gap: 5 }]));
+  vals.push(randomSetpointAwayFrom([{ value: vals[1], gap: 5 }]));
+
+  spRampIndex = Math.floor(Math.random() * 3);
+  const exclusions = [{ value: vals[spRampIndex], gap: 8 }];
+  if (spRampIndex < 2) {
+    exclusions.push({ value: vals[spRampIndex + 1], gap: 5 });
+  }
+  spRampEnd = randomSetpointAwayFrom(exclusions);
+  return vals;
+}
+
+/* ── CHART SETUP ── */
+let chart = null;
+
+function buildSetpointData() {
+  const cutoff = Math.min(GAME_DUR, elapsedTime + setpointPreview);
+  const pts = [];
+  for (let index = 0; index < 3; index++) {
+    const start = index * SP_INTERVAL;
+    if (start > cutoff) break;
+    const end = Math.min((index + 1) * SP_INTERVAL, cutoff);
+    const startValue = spValues[index];
+    const endValue = index === spRampIndex
+      ? startValue + ((end - start) / SP_INTERVAL) * (spRampEnd - startValue)
+      : startValue;
+    pts.push({ x: start, y: startValue });
+    if (end > start) pts.push({ x: end, y: endValue });
+  }
+  return pts;
+}
+
+function drawDisturbanceArrow(ctx, x, y, sign, color) {
+  const dir = sign > 0 ? -1 : 1;
+  const stem = 18;
+  const head = 8;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y + dir * stem);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y + dir * stem);
+  ctx.lineTo(x - head, y + dir * (stem - head));
+  ctx.lineTo(x + head, y + dir * (stem - head));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function initChart() {
+  if (chart) { chart.destroy(); chart = null; }
+  const ctx = document.getElementById('myChart').getContext('2d');
+
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const gridColor  = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+  const tickColor  = isDark ? '#8b949e' : '#64748b';
+  const chartBg    = isDark ? '#161b22' : '#ffffff';
+
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [
+        {
+          label: 'Setpoint',
+          data: buildSetpointData(),
+          borderColor: '#e3b341',
+          borderDash: [6, 4],
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          order: 3
+        },
+        {
+          label: 'You',
+          data: chartPlayer.map((y, i) => ({ x: chartTime[i], y })),
+          borderColor: '#58a6ff',
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          order: 1
+        },
+        {
+          label: 'PID',
+          data: chartPID.map((y, i) => ({ x: chartTime[i], y })),
+          borderColor: '#f0883e',
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          order: 2
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: 'none' },
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            color: tickColor,
+            font: { family: "'JetBrains Mono', monospace", size: 11 },
+            boxWidth: 24,
+            padding: 16,
+            usePointStyle: true,
+            pointStyleWidth: 16
+          }
+        },
+        tooltip: { enabled: false }
+      },
+      scales: {
+        x: {
+          type: 'linear',
+          min: 0, max: 60,
+          title: {
+            display: true,
+            text: 'Time (s)',
+            color: tickColor,
+            font: { family: "'JetBrains Mono', monospace", size: 11 }
+          },
+          ticks: {
+            color: tickColor,
+            font: { family: "'JetBrains Mono', monospace", size: 10 },
+            stepSize: 10,
+            maxTicksLimit: 7
+          },
+          grid: { color: gridColor }
+        },
+        y: {
+          min: T_MIN, max: T_MAX,
+          title: {
+            display: true,
+            text: 'Temperature (°C)',
+            color: tickColor,
+            font: { family: "'JetBrains Mono', monospace", size: 11 }
+          },
+          ticks: {
+            color: tickColor,
+            font: { family: "'JetBrains Mono', monospace", size: 10 },
+            stepSize: 10
+          },
+          grid: { color: gridColor }
+        }
+      }
+    },
+    plugins: [
+      {
+        id: 'dangerZones',
+        beforeDraw(chart) {
+          const { ctx, chartArea, scales } = chart;
+          if (!chartArea || !scales?.x || !scales?.y) return;
+
+          const xLeft = chartArea.left;
+          const width = chartArea.right - chartArea.left;
+          const lowTop = scales.y.getPixelForValue(5);
+          const lowBottom = scales.y.getPixelForValue(0);
+          const highTop = scales.y.getPixelForValue(50);
+          const highBottom = scales.y.getPixelForValue(45);
+
+          const fillZone = (top, bottom, reverse = false) => {
+            const grad = ctx.createLinearGradient(0, top, 0, bottom);
+            const a = isDark ? 'rgba(160, 26, 38, 0.34)' : 'rgba(140, 14, 24, 0.24)';
+            const b = isDark ? 'rgba(82, 7, 14, 0.64)' : 'rgba(100, 8, 15, 0.46)';
+            grad.addColorStop(0, reverse ? b : a);
+            grad.addColorStop(1, reverse ? a : b);
+            ctx.fillStyle = grad;
+            ctx.fillRect(xLeft, top, width, bottom - top);
+          };
+
+          const drawDangerIcon = (cx, cy, size = 10) => {
+            const h = size * 0.866;
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.beginPath();
+            ctx.moveTo(0, -h * 0.72);
+            ctx.lineTo(size * 0.62, h * 0.42);
+            ctx.lineTo(-size * 0.62, h * 0.42);
+            ctx.closePath();
+            ctx.fillStyle = isDark ? 'rgba(255, 89, 89, 0.92)' : 'rgba(214, 43, 55, 0.88)';
+            ctx.strokeStyle = isDark ? 'rgba(255, 222, 222, 0.72)' : 'rgba(255, 244, 244, 0.95)';
+            ctx.lineWidth = 1.2;
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.strokeStyle = 'rgba(255,255,255,0.97)';
+            ctx.lineWidth = 1.8;
+            ctx.lineCap = 'round';
+            ctx.moveTo(0, -h * 0.28);
+            ctx.lineTo(0, h * 0.06);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.fillStyle = 'rgba(255,255,255,0.98)';
+            ctx.arc(0, h * 0.22, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          };
+
+          const placeCenteredIcon = (top, bottom) => {
+            const x = xLeft + width / 2;
+            const y = top + (bottom - top) / 2;
+            drawDangerIcon(x, y, 13);
+          };
+
+          ctx.save();
+          fillZone(lowTop, lowBottom, false);
+          fillZone(highTop, highBottom, true);
+          placeCenteredIcon(lowTop, lowBottom);
+          placeCenteredIcon(highTop, highBottom);
+          ctx.restore();
+        }
+      },
+      // Vertical cursor plugin
+      {
+        id: 'cursor',
+        afterDraw(chart) {
+          if (gamePhase === 'idle') return;
+          const { ctx, scales } = chart;
+          const x = scales.x.getPixelForValue(elapsedTime);
+          ctx.save();
+          ctx.beginPath();
+          ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.moveTo(x, scales.y.top);
+          ctx.lineTo(x, scales.y.bottom);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      ,
+      // Starting temperature marker plugin
+      {
+        id: 'startTempMarker',
+        afterDraw(chart) {
+          if (typeof startTemp === 'undefined') return;
+          const { ctx, scales } = chart;
+          const y = scales.y.getPixelForValue(startTemp);
+          ctx.save();
+
+          // Filled circle at x = 0 (start position)
+          const xZero = scales.x.getPixelForValue(0);
+          ctx.beginPath();
+          ctx.arc(xZero, y, 6, 0, Math.PI * 2);
+          ctx.fillStyle = '#3fb950';
+          ctx.fill();
+          ctx.strokeStyle = '#0d1117';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.restore();
+        }
+      },
+      {
+        id: 'disturbanceMarker',
+        afterDraw(chart) {
+          if (!disturbance || !disturbance.seen) return;
+          const { ctx, scales, chartArea } = chart;
+          if (!chartArea) return;
+          const x = scales.x.getPixelForValue(disturbance.start);
+          const y = scales.y.getPixelForValue(getSP(disturbance.start));
+          if (x < chartArea.left || x > chartArea.right) return;
+          drawDisturbanceArrow(ctx, x, y, disturbance.sign, '#39d353');
+        }
+      }
+    ]
+  });
+}
+
+function resizeChart() {
+  const wrap = document.getElementById('chart-wrap');
+  const canvas = document.getElementById('myChart');
+  canvas.width  = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  if (chart) chart.resize(wrap.clientWidth, wrap.clientHeight);
+}
+
+/* ── INIT / RESET ── */
+function doReset() {
+  gamePhase = 'idle';
+  elapsedTime = 0;
+  if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+
+  // Generate random setpoints and starting temperature
+  spValues  = generateSetpoints();
+  startTemp = SP_MIN + Math.random() * (SP_MAX - SP_MIN);
+  disturbance = generateDisturbance();
+
+  // Init states
+  playerState = makePlantState(CFG.T1, CFG.T2, CFG.Td);
+  pidState    = makePlantState(CFG.T1, CFG.T2, CFG.Td);
+  pidCtrl     = makePIDState();
+
+  // Init states to startTemp
+  const x_init = (startTemp - T_MIN) / (T_MAX - T_MIN);
+  playerState.x1 = x_init; playerState.x2 = x_init;
+  playerState.deadBuf.fill(x_init);
+  pidState.x1    = x_init; pidState.x2    = x_init;
+  pidState.deadBuf.fill(x_init);
+  pidCtrl.prevMeas = startTemp;
+
+  playerValve = 0;
+  playerMAE = 0; playerMAEn = 0;
+  pidMAE    = 0; pidMAEn    = 0;
+
+  chartTime    = [];
+  chartPlayer  = [];
+  chartPID     = [];
+
+  // Reset UI
+  document.getElementById('valve-slider').value = 0;
+  updateValveUI(0);
+  document.getElementById('t-player').textContent = startTemp.toFixed(1);
+  document.getElementById('t-pid').textContent    = startTemp.toFixed(1);
+  document.getElementById('t-sp').textContent     = getSP(0).toFixed(1);
+  updateDangerFlash(startTemp, startTemp);
+  document.getElementById('mae-player').textContent = '—';
+  document.getElementById('mae-pid').textContent    = '—';
+  document.getElementById('time-display').textContent = '0.0 s';
+  document.getElementById('btn-start').textContent  = '▶ Start';
+
+  // Rebuild chart
+  initChart();
+  triggerChartRelayout();
+
+  // Hide overlays
+  closeResult();
+}
+
+/* ── GAME LOOP ── */
+let simAccum = 0;
+let lastChartUpdate = 0;
+
+function isDangerZone(temp) {
+  return (temp >= 0 && temp < 5) || (temp > 45 && temp <= 50);
+}
+
+function updateDangerFlash(playerTemp, pidTemp) {
+  const playerEl = document.getElementById('t-player');
+  const pidEl = document.getElementById('t-pid');
+  playerEl.classList.toggle('danger-flash', isDangerZone(playerTemp));
+  pidEl.classList.toggle('danger-flash', isDangerZone(pidTemp));
+}
+
+function gameLoop(ts) {
+  if (gamePhase !== 'running') return;
+
+  rafId = requestAnimationFrame(gameLoop);
+
+  if (lastRealTime === null) lastRealTime = ts;
+  const wallDelta = Math.min((ts - lastRealTime) / 1000, 0.1); // clamp to 100 ms
+  lastRealTime = ts;
+
+  simAccum += wallDelta;
+
+  // Integrate in fixed DT steps
+  while (simAccum >= DT && elapsedTime < GAME_DUR) {
+    simAccum -= DT;
+
+    const sp = getSP(elapsedTime);
+    const dInput = disturbanceInput(elapsedTime);
+    if (disturbance && !disturbance.seen && elapsedTime >= disturbance.start) disturbance.seen = true;
+
+    // Player: valve → valve output → plant
+    const vOut_player = valveOutput(playerValve);
+    const tPlayer_new = Math.max(T_MIN, Math.min(T_MAX, plantStep(playerState, vOut_player, dInput)));
+
+    // PID: read current plant output, compute PID valve, step plant
+    const tPID_current = Math.max(T_MIN, Math.min(T_MAX, T_MIN + pidState.x2 * (T_MAX - T_MIN)));
+    const pidValve     = pidStep(pidCtrl, tPID_current, sp);
+    const vOut_pid     = valveOutput(pidValve);
+    const tPID_new     = Math.max(T_MIN, Math.min(T_MAX, plantStep(pidState, vOut_pid, dInput)));
+
+    // Use new temperatures
+    const tPlayer = tPlayer_new;
+    const tPID    = tPID_new;
+
+    // MAE accumulation with danger-zone penalty
+    const playerPenalty = isDangerZone(tPlayer) ? 10 : 1;
+    const pidPenalty = isDangerZone(tPID) ? 10 : 1;
+    playerMAEn++;
+    playerMAE += ((Math.abs(tPlayer - sp) * playerPenalty) - playerMAE) / playerMAEn;
+    pidMAEn++;
+    pidMAE += ((Math.abs(tPID - sp) * pidPenalty) - pidMAE) / pidMAEn;
+
+    elapsedTime += DT;
+
+    // Record for chart (every ~0.1 s = every 2 DT steps)
+    if (playerMAEn % 2 === 0 || elapsedTime >= GAME_DUR) {
+      chartTime.push(parseFloat(elapsedTime.toFixed(3)));
+      chartPlayer.push(parseFloat(tPlayer.toFixed(3)));
+      chartPID.push(parseFloat(tPID.toFixed(3)));
+    }
+
+    // Update live UI temps
+    document.getElementById('t-player').textContent = tPlayer.toFixed(1);
+    document.getElementById('t-pid').textContent    = tPID.toFixed(1);
+    document.getElementById('t-sp').textContent     = sp.toFixed(1);
+    updateDangerFlash(tPlayer, tPID);
+
+    if (elapsedTime >= GAME_DUR) {
+      elapsedTime = GAME_DUR;
+      endGame();
+      break;
+    }
+  }
+
+  // Chart update at ~20 fps
+  if (ts - lastChartUpdate > 50) {
+    lastChartUpdate = ts;
+    updateChart();
+  }
+
+  // Update scores & timer
+  document.getElementById('mae-player').textContent = playerMAEn > 0 ? playerMAE.toFixed(2) + ' K' : '—';
+  document.getElementById('mae-pid').textContent    = pidMAEn    > 0 ? pidMAE.toFixed(2)    + ' K' : '—';
+  document.getElementById('time-display').textContent = elapsedTime.toFixed(1) + ' s';
+}
+
+function updateChart() {
+  if (!chart) return;
+  chart.data.datasets[0].data = buildSetpointData();
+  const pts = chartPlayer.map((y, i) => ({ x: chartTime[i], y }));
+  const ptsPID = chartPID.map((y, i) => ({ x: chartTime[i], y }));
+  chart.data.datasets[1].data = pts;
+  chart.data.datasets[2].data = ptsPID;
+  chart.update('none');
+}
+
+/* ── END GAME ── */
+function endGame() {
+  gamePhase = 'ended';
+  cancelAnimationFrame(rafId); rafId = null;
+  lastRealTime = null;
+
+  // Final chart update
+  updateChart();
+
+  // Show result overlay
+  const win = playerMAE < pidMAE;
+  document.getElementById('result-emoji').textContent  = win ? '🏆' : '🤖';
+  const titleEl = document.getElementById('result-title');
+  titleEl.textContent = win ? 'You beat the PID!' : 'PID wins this round.';
+  titleEl.className   = win ? 'win' : 'lose';
+  document.getElementById('r-player').textContent = playerMAE.toFixed(2) + ' K';
+  document.getElementById('r-pid').textContent    = pidMAE.toFixed(2)    + ' K';
+
+  const diff = Math.abs(playerMAE - pidMAE).toFixed(2);
+  document.getElementById('result-margin').textContent =
+    win ? `You won by ${diff} K — well controlled!`
+        : `PID won by ${diff} K — try adjusting your strategy.`;
+
+  document.getElementById('result-overlay').classList.add('open');
+  document.getElementById('btn-start').textContent = '▶ Start';
+}
+
+function closeResult() {
+  document.getElementById('result-overlay').classList.remove('open');
+}
+
+/* ── VALVE UI ── */
+function updateValveUI(val) {
+}
+
+/* ── BUTTON HANDLERS ── */
+document.getElementById('btn-start').addEventListener('click', () => {
+  if (gamePhase === 'idle') {
+    gamePhase = 'running';
+    lastRealTime = null;
+    simAccum = 0;
+    lastChartUpdate = 0;
+    document.getElementById('btn-start').textContent = '⏸ Pause';
+    rafId = requestAnimationFrame(gameLoop);
+  } else if (gamePhase === 'running') {
+    gamePhase = 'paused';
+    cancelAnimationFrame(rafId); rafId = null;
+    lastRealTime = null;
+    document.getElementById('btn-start').textContent = '▶ Resume';
+  } else if (gamePhase === 'paused') {
+    gamePhase = 'running';
+    lastRealTime = null;
+    document.getElementById('btn-start').textContent = '⏸ Pause';
+    rafId = requestAnimationFrame(gameLoop);
+  }
+});
+
+document.getElementById('btn-stop').addEventListener('click', () => {
+  if (gamePhase === 'running' || gamePhase === 'paused') {
+    endGame();
+  }
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  doReset();
+});
+
+document.getElementById('btn-play-again').addEventListener('click', () => {
+  closeResult();
+  setTimeout(() => {
+    doReset();
+  }, 320);
+});
+
+/* Setpoint preview slider */
+document.getElementById('setpoint-preview').addEventListener('input', (e) => {
+  setpointPreview = Number(e.target.value);
+  document.getElementById('setpoint-preview-value').textContent = setpointPreview + ' s';
+  e.target.setAttribute('aria-valuetext', setpointPreview + ' seconds');
+  updateChart();
+});
+
+/* Valve slider */
+document.getElementById('valve-slider').addEventListener('input', (e) => {
+  playerValve = parseInt(e.target.value, 10);
+  updateValveUI(playerValve);
+});
+
+/* Arrow keys on slider */
+document.getElementById('valve-slider').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp') {
+    playerValve = Math.min(100, playerValve + 1);
+    document.getElementById('valve-slider').value = playerValve;
+    updateValveUI(playerValve);
+    e.preventDefault();
+  } else if (e.key === 'ArrowDown') {
+    playerValve = Math.max(0, playerValve - 1);
+    document.getElementById('valve-slider').value = playerValve;
+    updateValveUI(playerValve);
+    e.preventDefault();
+  }
+});
+
+/* Touch on slider — native vertical range handles this via writing-mode,
+   but add fallback touch handling just in case */
+(function() {
+  const slider = document.getElementById('valve-slider');
+  let touching = false;
+  slider.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  slider.addEventListener('touchend',   () => { touching = false; });
+  slider.addEventListener('touchmove', (e) => {
+    if (!touching) return;
+    // The native vertical slider handles position; just read value
+    playerValve = parseInt(slider.value, 10);
+    updateValveUI(playerValve);
+  }, { passive: true });
+})();
+
+/* ── SETTINGS MODAL ── */
+function openModal() {
+  // Populate valve table
+  buildValveTable();
+  // Read CFG into inputs
+  document.getElementById('s-T1').value    = CFG.T1;
+  document.getElementById('s-T2').value    = CFG.T2;
+  document.getElementById('s-Td').value    = CFG.Td;
+  document.getElementById('s-Kp').value    = CFG.Kp;
+  document.getElementById('s-Ti').value    = CFG.Ti;
+  document.getElementById('s-TdPID').value = CFG.TdPID;
+
+  document.getElementById('modal-overlay').classList.add('open');
+}
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('open');
+}
+
+document.getElementById('btn-settings').addEventListener('click', openModal);
+document.getElementById('modal-close').addEventListener('click', closeModal);
+document.getElementById('modal-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('modal-overlay')) closeModal();
+});
+
+function buildValveTable() {
+  const container = document.getElementById('valve-table');
+  container.innerHTML = '';
+  for (let i = 0; i <= 10; i++) {
+    const pct = i * 10;
+    const cell = document.createElement('div');
+    cell.className = 'valve-cell';
+    cell.innerHTML = `
+      <span class="valve-cell-label">${pct}%</span>
+      <input type="number" min="0" max="1" step="0.01"
+        value="${CFG.valveCurve[i].toFixed(2)}"
+        data-vi="${i}" />
+    `;
+    container.appendChild(cell);
+  }
+}
+
+document.getElementById('btn-apply').addEventListener('click', () => {
+  // Read settings
+  CFG.T1    = parseFloat(document.getElementById('s-T1').value)    || 10;
+  CFG.T2    = parseFloat(document.getElementById('s-T2').value)    || 10;
+  CFG.Td    = parseFloat(document.getElementById('s-Td').value)    || 2;
+  CFG.Kp    = parseFloat(document.getElementById('s-Kp').value)    || 0.7;
+  CFG.Ti    = parseFloat(document.getElementById('s-Ti').value)    || 20;
+  CFG.TdPID = parseFloat(document.getElementById('s-TdPID').value) || 5;
+
+  // Read valve table
+  document.querySelectorAll('#valve-table input').forEach((inp) => {
+    const i = parseInt(inp.dataset.vi, 10);
+    CFG.valveCurve[i] = parseFloat(inp.value) || 0;
+  });
+
+  closeModal();
+  doReset();
+});
+
+/* ── THEME TOGGLE ── */
+(function() {
+  const btn = document.getElementById('theme-toggle');
+  const html = document.documentElement;
+  let theme = 'dark';
+  btn.addEventListener('click', () => {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', theme);
+    btn.textContent = theme === 'dark' ? '☀ Light' : '🌙 Dark';
+    // Reinit chart to pick up new grid colors
+    initChart();
+    updateChart();
+    triggerChartRelayout();
+  });
+})();
+
+/* ── FULLSCREEN TOGGLE ── */
+(function() {
+  const btn = document.getElementById('fullscreen-btn');
+  const enterIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+  const exitIcon  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="10" y1="14" x2="3" y2="21"/><line x1="21" y1="3" x2="14" y2="10"/></svg>';
+
+  function updateIcon() {
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+    btn.innerHTML = isFs ? exitIcon : enterIcon;
+    btn.setAttribute('aria-label', isFs ? 'Exit fullscreen' : 'Enter fullscreen');
+    btn.setAttribute('title', isFs ? 'Exit fullscreen' : 'Toggle fullscreen');
+  }
+
+  btn.addEventListener('click', () => {
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+    if (!isFs) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else if (el.mozRequestFullScreen) el.mozRequestFullScreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      else if (document.mozCancelFullScreen) document.mozCancelFullScreen();
+    }
+  });
+
+  document.addEventListener('fullscreenchange', updateIcon);
+  document.addEventListener('webkitfullscreenchange', updateIcon);
+  document.addEventListener('mozfullscreenchange', updateIcon);
+})();
+
+
+/* ── RESIZE ── */
+const resizeObs = new ResizeObserver(() => {
+  if (!chart) return;
+  chart.data.datasets[0].data = buildSetpointData();
+  resizeChart();
+});
+resizeObs.observe(document.getElementById('chart-wrap'));
+
+/* ── BOOT ── */
+doReset();
+</script>
+<script data-pplx-inline-edit>
+(function () {
+  if (window === window.top) return;
+
+  const allowedParentOrigins = ["https://www.perplexity.ai","https://perplexity.ai","https://testing.perplexity.ai","https://staging.perplexity.ai","https://*.preview.i.perplexity.ai","http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"];
+  const MAX_FONT_BYTES = 500 * 1024;
+  const MAX_TOTAL_FONT_BYTES = 2 * 1024 * 1024;
+  let scrollForwarding = false;
+  let scrollRaf = 0;
+  let trustedTopOrigin = null;
+
+  // Allow entries like "https://*.preview.i.perplexity.ai" — the wildcard
+  // matches a single DNS label (no dots), so "https://*.foo" cannot stretch
+  // across multiple labels.
+  function matchesAllowedOrigin(origin) {
+    if (!origin) return false;
+    for (const entry of allowedParentOrigins) {
+      if (!entry.includes("*")) {
+        if (entry === origin) return true;
+        continue;
+      }
+      const pattern = new RegExp(
+        "^" +
+          entry.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^.]+") +
+          "$",
+      );
+      if (pattern.test(origin)) return true;
+    }
+    return false;
+  }
+
+  // Trust decision: when the sender is same-origin-visible (event.origin is a
+  // real origin like https://www.perplexity.ai) we trust event.origin directly.
+  // When event.origin is "null" (opaque broker srcdoc), we fall back to the
+  // broker's stamped `parentOrigin` to identify the top window. The fallback
+  // is claim-only — we rely on the browser's native `targetOrigin` enforcement
+  // on the response path (see postToTrustedTop) to ensure replies can't be
+  // delivered to anyone but the actual top window of that claimed origin.
+  function getTrustedParentOrigin(event) {
+    const forwardedParentOrigin =
+      typeof event.data.parentOrigin === "string" ? event.data.parentOrigin : null;
+    const parentOrigin = event.origin === "null" ? forwardedParentOrigin : event.origin;
+    return matchesAllowedOrigin(parentOrigin) ? parentOrigin : null;
+  }
+
+  // All responses go to window.top with targetOrigin = the allowlisted origin.
+  // An attacker that iframes us inside their own null-origin broker can claim
+  // any parentOrigin they like, but the browser will drop the reply whenever
+  // the real top's origin doesn't match — so the screenshot never leaves.
+  function postToTrustedTop(message) {
+    if (!trustedTopOrigin) return;
+    try {
+      window.top.postMessage(message, trustedTopOrigin);
+    } catch (_error) {}
+  }
+
+  function inlineAll(original, clone) {
+    if (original.nodeType !== 1 || clone.nodeType !== 1) return;
+
+    try {
+      const computedStyle = getComputedStyle(original);
+      // cssText on a computed style is the serialized declaration in modern
+      // Chromium/Safari — a single read beats enumerating ~400 longhand
+      // properties. Firefox returns "" here, so we fall back on empty.
+      const serialized = computedStyle.cssText;
+      if (serialized) {
+        clone.style.cssText = serialized;
+      } else {
+        const parts = new Array(computedStyle.length);
+        for (let index = 0; index < computedStyle.length; index += 1) {
+          const property = computedStyle[index];
+          parts[index] = `${property}:${computedStyle.getPropertyValue(property)};`;
+        }
+        clone.style.cssText = parts.join("");
+      }
+    } catch (_error) {}
+
+    const originalChildren = original.children;
+    const clonedChildren = clone.children;
+    for (
+      let index = 0;
+      index < originalChildren.length && index < clonedChildren.length;
+      index += 1
+    ) {
+      inlineAll(originalChildren[index], clonedChildren[index]);
+    }
+  }
+
+  function extractFontUrl(srcValue) {
+    const matches = [
+      ...srcValue.matchAll(
+        /url\(["']?([^"')]+)["']?\)(?:\s*format\(["']?([^"')]+)["']?\))?/gi,
+      ),
+    ];
+    if (matches.length === 0) return null;
+    const woff2 = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff2"));
+    if (woff2) return woff2[1];
+    const woff = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff"));
+    if (woff) return woff[1];
+    return matches[0][1];
+  }
+
+  // Cache resolved font URL -> data URI across captures. Fonts on a page
+  // essentially never change, and a batch run emits multiple captures back to
+  // back — without this we'd refetch + re-base64 every time.
+  const fontDataUriCache = new Map();
+  const SRC_DECLARATION_RE = /src\s*:\s*[^;}]+/i;
+
+  async function fetchAsDataUri(url) {
+    if (fontDataUriCache.has(url)) return fontDataUriCache.get(url);
+    let dataUri = null;
+    try {
+      const response = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size <= MAX_FONT_BYTES) {
+          dataUri = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () =>
+              resolve(typeof reader.result === "string" ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          });
+        }
+      }
+    } catch (_error) {
+      dataUri = null;
+    }
+    fontDataUriCache.set(url, dataUri);
+    return dataUri;
+  }
+
+  function collectFontFaceRuleTexts() {
+    const rules = [];
+    for (const sheet of document.styleSheets) {
+      let cssRules;
+      try {
+        cssRules = sheet.cssRules;
+      } catch (_error) {
+        continue;
+      }
+      if (!cssRules) continue;
+      for (const rule of cssRules) {
+        const cssText = rule.cssText || "";
+        if (cssText.startsWith("@font-face")) rules.push(cssText);
+      }
+    }
+    return rules;
+  }
+
+  async function buildInlinedFontCss() {
+    const ruleTexts = collectFontFaceRuleTexts();
+    if (ruleTexts.length === 0) return null;
+
+    const resolved = ruleTexts.map((cssText) => {
+      if (!SRC_DECLARATION_RE.test(cssText)) return null;
+      const srcMatch = cssText.match(/src\s*:\s*([^;}]+)[;}]/i);
+      if (!srcMatch) return null;
+      const url = extractFontUrl(srcMatch[1]);
+      if (!url) return null;
+      try {
+        return { cssText, url: new URL(url, document.baseURI).href };
+      } catch (_error) {
+        return null;
+      }
+    });
+
+    const dataUris = await Promise.all(
+      resolved.map((entry) => (entry ? fetchAsDataUri(entry.url) : Promise.resolve(null))),
+    );
+
+    const inlined = [];
+    let totalBytes = 0;
+    for (let index = 0; index < resolved.length; index += 1) {
+      const entry = resolved[index];
+      const dataUri = dataUris[index];
+      if (!entry || !dataUri) continue;
+      const approxBytes = dataUri.length * 0.75;
+      if (totalBytes + approxBytes > MAX_TOTAL_FONT_BYTES) break;
+      totalBytes += approxBytes;
+      inlined.push(entry.cssText.replace(SRC_DECLARATION_RE, `src: url("${dataUri}")`));
+    }
+    return inlined.length > 0 ? inlined.join("\n") : null;
+  }
+
+  function stripExternal(clone) {
+    const images = clone.querySelectorAll("img");
+    for (let index = 0; index < images.length; index += 1) {
+      const src = images[index].getAttribute("src");
+      if (src && !src.startsWith("data:")) images[index].removeAttribute("src");
+    }
+
+    const elements = clone.querySelectorAll("*");
+    for (let index = 0; index < elements.length; index += 1) {
+      const style = elements[index].style.cssText;
+      if (style && style.includes("url(")) {
+        elements[index].style.cssText = style.replace(
+          /url\(["']?(?!data:)[^)"']*["']?\)/gi,
+          "none",
+        );
+      }
+    }
+  }
+
+  function emitScroll() {
+    scrollRaf = 0;
+    if (!scrollForwarding) return;
+    postToTrustedTop({
+      type: "INLINE_EDIT_SCROLL",
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+    });
+  }
+
+  window.addEventListener(
+    "scroll",
+    function () {
+      if (!scrollForwarding || scrollRaf) return;
+      scrollRaf = requestAnimationFrame(emitScroll);
+    },
+    { passive: true, capture: true },
+  );
+
+  async function handleCaptureRequest(event) {
+    const requestId = event.data.requestId;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    function postResult(dataUrl) {
+      postToTrustedTop({
+        type: "INLINE_EDIT_SCREENSHOT_RESULT",
+        requestId,
+        dataUrl,
+        scrollX,
+        scrollY,
+      });
+    }
+
+    try {
+      // Wait for any pending web fonts to resolve so both inline metrics and
+      // the @font-face inlining below see the same loaded faces.
+      if (document.fonts && document.fonts.ready) {
+        try {
+          await document.fonts.ready;
+        } catch (_error) {}
+      }
+
+      const clone = document.documentElement.cloneNode(true);
+      inlineAll(document.documentElement, clone);
+
+      const removedNodes = clone.querySelectorAll("script,link[rel=\"stylesheet\"],style");
+      for (let index = 0; index < removedNodes.length; index += 1) {
+        removedNodes[index].remove();
+      }
+
+      stripExternal(clone);
+
+      // Re-embed web fonts as data-URI @font-face rules so the SVG rasterizer
+      // can resolve them — external font URLs aren't fetched during
+      // foreignObject rendering, which would otherwise force a fallback face
+      // and change text metrics.
+      const inlinedFontCss = await buildInlinedFontCss();
+      if (inlinedFontCss) {
+        const styleEl = document.createElement("style");
+        styleEl.textContent = inlinedFontCss;
+        const head = clone.querySelector("head");
+        if (head) head.appendChild(styleEl);
+        else clone.insertBefore(styleEl, clone.firstChild);
+      }
+
+      const html = new XMLSerializer().serializeToString(clone);
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+        '<foreignObject width="100%" height="100%">' +
+        `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden">` +
+        `<div style="position:relative;left:-${scrollX}px;top:-${scrollY}px">` +
+        html +
+        "</div></div></foreignObject></svg>";
+      const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      const image = new Image();
+      image.onload = function () {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d").drawImage(image, 0, 0);
+        postResult(canvas.toDataURL("image/png"));
+      };
+      image.onerror = function () {
+        postResult(null);
+      };
+      image.src = svgUrl;
+    } catch (_error) {
+      postResult(null);
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (!event.data) return;
+    // Only accept messages from the direct parent frame. Blocks sibling /
+    // unrelated-window postMessage senders that could otherwise reach us.
+    if (event.source !== window.parent) return;
+
+    const trustedParentOrigin = getTrustedParentOrigin(event);
+    if (!trustedParentOrigin) return;
+    trustedTopOrigin = trustedParentOrigin;
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_START") {
+      scrollForwarding = true;
+      emitScroll();
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_STOP") {
+      scrollForwarding = false;
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+      return;
+    }
+
+    if (event.data.type !== "INLINE_EDIT_CAPTURE_REQUEST") return;
+
+    handleCaptureRequest(event);
+  });
+})();
+
+
+
+/* ── RESPONSIVE VALVE SLIDER: switch orientation on narrow screens ── */
+(function() {
+  const BREAKPOINT = 600; // px — switch to horizontal below this
+  const container  = document.getElementById('valve-container');
+  const track      = document.getElementById('valve-track');
+  const slider     = document.getElementById('valve-slider');
+
+  function applyOrientation() {
+    const narrow = window.innerWidth < BREAKPOINT;
+    container.classList.toggle('horizontal', narrow);
+
+    if (narrow) {
+      // Horizontal: min=0 left, max=100 right — normal direction
+      slider.style.writingMode = '';
+      slider.style.direction   = '';
+      // Reorder tick labels: 0 on left, 100 on right
+      const labels = track.querySelectorAll('.slider-tick-label');
+      const ordered = ['0','25','50','75','100'];
+      labels.forEach((el, i) => { el.textContent = ordered[i]; });
+    } else {
+      // Vertical: max=100 top, min=0 bottom (writing-mode rtl handles inversion)
+      const labels = track.querySelectorAll('.slider-tick-label');
+      const ordered = ['100','75','50','25','0'];
+      labels.forEach((el, i) => { el.textContent = ordered[i]; });
+    }
+  }
+
+  applyOrientation();
+  window.addEventListener('resize', applyOrientation);
+})();
+
+// ── HELP MODAL ───────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', function() {
+  const overlay = document.getElementById('help-overlay');
+  const btnOpen  = document.getElementById('help-btn');
+  const btnClose = document.getElementById('help-modal-close');
+
+  function openHelp()  { overlay.classList.add('open'); }
+  function closeHelp() { overlay.classList.remove('open'); }
+
+  btnOpen.addEventListener('click', openHelp);
+  btnClose.addEventListener('click', closeHelp);
+  overlay.addEventListener('click', e => { if (e.target === overlay) closeHelp(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlay.classList.contains('open')) closeHelp(); });
+});
+
+</script>
+  <!-- ── HELP MODAL ───────────────────────────────────────────── -->
+  <div id="help-overlay" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div id="help-modal">
+      <div id="help-modal-header">
+        <span id="help-modal-title">How to Play</span>
+        <button id="help-modal-close" aria-label="Close help">✕</button>
+      </div>
+
+      <div class="help-section">
+        <p>Your goal is to control the temperature as closely as possible to the setpoint and <strong>better than the PID controller</strong> does.</p>
+        <p>Use the <strong>valve slider</strong> to adjust the heat input. React to setpoint jumps and keep the temperature on target. In every round, one randomly selected 20-second interval contains a rising or falling setpoint ramp; the other two stay constant. Jumps still occur at the interval boundaries, including immediately before or after the ramp when there is an adjacent interval. Stray into the <strong>red danger zone</strong> and you'll collect penalty points.</p>
+        <p>A small <strong style="color:#39d353">green arrow</strong> on the setpoint line marks a random disturbance that appears only when it occurs. The arrow points up for a positive disturbance and down for a negative one, and the disturbance affects both you and the PID controller in the same way for 5 s.</p>
+        <p>The player with the lower <strong>mean absolute error (MAE)</strong> at the end wins.</p>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Want to go deeper?</div>
+        <p>Open <strong>Settings</strong> to tune the PID gains (<strong>K_p</strong>, <strong>T_i</strong>, <strong>T_d</strong>), modify the plant dynamics (PT2 parameters, dead time), or reshape the valve characteristic curve and observe how the system responds in real time.</p>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Tips</div>
+        <div class="help-tips">
+          <div class="help-tip">React early — the system has inertia, so changes take time to show effect</div>
+          <div class="help-tip">The PID controller only reacts to the current error — it has no knowledge of upcoming setpoint changes. Use the Setpoint preview slider in Controls to choose how far ahead you can see (0–60 s in 1 s steps). With preview enabled, use that advantage to adjust the valve before the next setpoint kicks in</div>
+        </div>
+      </div>
+
+      <div class="help-footer">Game Version 2 · Created by Karsten Tawackolian · June 2026</div>
+    </div>
+  </div>
+
+</body>
+</html>
